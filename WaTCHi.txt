@@ -1,0 +1,573 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>WaTCHi — Pixel Art Circular Face (Prototype)</title>
+<style>
+  :root{
+    --screen-size: 420px; /* physical size on page */
+    --canvas-size: 240px; /* internal canvas px */
+    --bg: #0b0b0b;
+    --fg: #ffffff;
+    --accent: #9aa0a6;
+  }
+  html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:Inter,system-ui,Segoe UI,Roboto,"Helvetica Neue",Arial;}
+  .topbar{
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    padding:12px 16px;
+    gap:8px;
+  }
+  button{
+    background:#111;
+    color:var(--fg);
+    border:1px solid #333;
+    padding:8px 10px;
+    border-radius:8px;
+    cursor:pointer;
+    font-size:14px;
+  }
+  button:active{transform:translateY(1px);}
+  .controls{
+    display:flex;
+    gap:8px;
+    flex-wrap:wrap;
+  }
+
+  .wrap{
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    gap:18px;
+    padding:28px 12px;
+  }
+  .watch-frame{
+    width:var(--screen-size);
+    height:var(--screen-size);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    filter: drop-shadow(0 10px 30px rgba(0,0,0,0.6));
+  }
+  .screen{
+    width:var(--canvas-size);
+    height:var(--canvas-size);
+    background:#000;
+    border-radius:999px; /* circular */
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    position:relative;
+    box-shadow: inset 0 0 30px rgba(255,255,255,0.03);
+  }
+  canvas{
+    image-rendering: pixelated;
+    /* ensure crisp pixelated scale */
+    width:100%;
+    height:100%;
+    border-radius:999px;
+  }
+  .message{
+    width: var(--canvas-size);
+    max-width: 100%;
+    color:var(--fg);
+    text-align:center;
+    font-size:14px;
+    min-height:20px;
+    letter-spacing:0.2px;
+  }
+
+  .debug{
+    display:flex;
+    gap:6px;
+    flex-wrap:wrap;
+    justify-content:center;
+    margin-top:12px;
+  }
+
+  footer{
+    color:var(--accent);
+    font-size:12px;
+    opacity:0.9;
+    margin-top:8px;
+  }
+
+  /* make topbar sticky */
+  .topbar{
+    position:sticky;
+    top:0;
+    z-index:10;
+    backdrop-filter: blur(4px);
+  }
+
+  @media (max-width:480px){
+    :root{--screen-size:320px;}
+  }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div style="display:flex;gap:8px;align-items:center;">
+      <button id="resetBtn" title="Reset saved data (localStorage)">🔁 Reset Save Data</button>
+      <button id="saveBtn" title="Save current state">💾 Save State</button>
+    </div>
+    <div style="font-weight:600">WaTCHi — Pixel Prototype</div>
+    <div style="opacity:0.9;font-size:13px">Circular pixel screen • no audio</div>
+  </div>
+
+  <div class="wrap">
+    <div class="watch-frame">
+      <div class="screen" role="img" aria-label="WaTCHi watch face">
+        <canvas id="faceCanvas" width="240" height="240"></canvas>
+      </div>
+    </div>
+
+    <div class="message" id="messageArea">Tap a state button to test animations — RESET clears saved state.</div>
+
+    <div class="debug" id="debugButtons">
+      <!-- state triggers for testing -->
+      <button data-state="sleep">Sleep</button>
+      <button data-state="listen">Listen</button>
+      <button data-state="think">Think</button>
+      <button data-state="speak">Speak</button>
+      <button data-state="yes">Yes 👍</button>
+      <button data-state="no">No 👎</button>
+      <button data-state="runaway">Run Away 🏃</button>
+      <button data-state="embarrassed">Embarrassed 😳</button>
+      <button data-state="idle">Idle</button>
+    </div>
+
+    <footer>Prototype — pixel-art circular interface. Save / Reset use localStorage for quick testing.</footer>
+  </div>
+
+<script>
+/*
+  WaTCHi Pixel Prototype
+  - Circular 240x240 canvas
+  - Pixel grid approach: define small pixel arrays (16x16) and scale up
+  - States: sleep, idle, listen, think, speak, yes, no, runaway, embarrassed
+  - Save/Reset to localStorage
+*/
+
+const canvas = document.getElementById('faceCanvas');
+const ctx = canvas.getContext('2d');
+
+const SCALE = 12; // pixel scale, 16*12 = 192 (centered). We'll use 16 or 20 grid.
+const GRID = 16;  // 16x16 pixel-art grid
+const PADDING = 0; // we center manually
+
+// colors
+const BG = '#000000';
+const FG = '#ffffff';
+const ACCENT = '#9aa0a6';
+const TEAR = '#7fb4ff';
+const GREY = '#cfcfcf';
+
+// state & storage
+const STORAGE_KEY = 'watch_prototype_state_v1';
+let state = {
+  current: 'idle',
+  message: 'Hello! I am WaTCHi.',
+  lastSaved: null
+};
+
+// simple utility: load state if exists
+function loadState(){
+  try{
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if(raw){
+      const parsed = JSON.parse(raw);
+      state = Object.assign(state, parsed);
+      setMessage(state.message || '');
+    }
+  }catch(e){ console.warn('loadState error', e); }
+}
+function saveState(){
+  state.lastSaved = new Date().toISOString();
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  setMessage(`State saved (${new Date().toLocaleTimeString()})`);
+}
+function resetState(){
+  localStorage.removeItem(STORAGE_KEY);
+  state = { current:'idle', message:'State reset. Ready to test.' , lastSaved: null };
+  setMessage(state.message);
+  drawState('idle');
+}
+
+// message area
+const msg = document.getElementById('messageArea');
+function setMessage(s){
+  msg.textContent = s || '';
+}
+
+// pixel drawing utilities
+function clearScreen(){
+  ctx.fillStyle = BG;
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+}
+
+// clip to a perfect circle mask so canvas is round
+function circleMask(){
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(canvas.width/2, canvas.height/2, canvas.width/2 - 1, 0, Math.PI*2);
+  ctx.clip();
+}
+
+// map a small grid coordinate to canvas pixel area (centered)
+function drawGridPixel(x,y,color){
+  const gridSize = GRID;
+  const cell = canvas.width / GRID; // scale computed so grid exactly fits canvas
+  // we want crisp pixel art—use integer math:
+  ctx.fillStyle = color;
+  ctx.fillRect(Math.round(x*cell), Math.round(y*cell), Math.ceil(cell), Math.ceil(cell));
+}
+
+// scale grid dynamically: compute cell size so grid fits canvas
+function computeCell(){
+  return canvas.width / GRID;
+}
+
+// helper: draw pixel grid from a 2D array (rows)
+function drawFromArray(arr, options={}){
+  const cell = computeCell();
+  const rows = arr.length;
+  const cols = arr[0].length;
+  // center offset:
+  const offsetX = Math.floor((GRID - cols) / 2);
+  const offsetY = Math.floor((GRID - rows) / 2);
+  for(let r=0;r<rows;r++){
+    for(let c=0;c<cols;c++){
+      const val = arr[r][c];
+      if(val === 0) continue;
+      let color = FG;
+      if(val === 2) color = TEAR;
+      if(val === 3) color = GREY;
+      drawGridPixel(c+offsetX, r+offsetY, color);
+    }
+  }
+}
+
+// Basic pixel templates (16x16 or smaller). Use a few small matrices (0=bg,1=white,2=tear,3=grey)
+const face_base = [
+  // 12x12 face for crispness (we'll place center)
+  [0,0,1,1,1,1,1,1,1,1,0,0],
+  [0,1,1,1,1,1,1,1,1,1,1,0],
+  [1,1,1,1,1,1,1,1,1,1,1,1],
+  [1,1,1,1,1,1,1,1,1,1,1,1],
+  [1,1,1,1,1,1,1,1,1,1,1,1],
+  [1,1,1,1,1,1,1,1,1,1,1,1],
+  [1,1,1,1,1,1,1,1,1,1,1,1],
+  [1,1,1,1,1,1,1,1,1,1,1,1],
+  [1,1,1,1,1,1,1,1,1,1,1,1],
+  [0,1,1,1,1,1,1,1,1,1,1,0],
+  [0,0,1,1,1,1,1,1,1,1,0,0],
+  [0,0,0,1,1,1,1,1,1,0,0,0]
+];
+
+// eyes / mouth overlay patterns (same size as base, using 0/1 to overlay)
+const eyes_open = [
+  // 12x12 overlay with eyes and small smiling mouth
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,1,0,0,0,1,0,0,0],
+  [0,0,0,0,1,0,0,0,1,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,1,0,0,0,0,0],
+  [0,0,0,0,0,1,0,1,0,0,0,0],
+  [0,0,0,0,0,0,1,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+];
+
+const eyes_closed = [
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,1,1,0,0,1,1,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,1,1,1,1,0,0,0],
+  [0,0,0,0,0,0,1,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+];
+
+// small mouth open
+const mouth_open = [
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,1,0,0,0,0,0],
+  [0,0,0,0,0,1,0,1,0,0,0,0],
+  [0,0,0,0,1,0,0,0,1,0,0,0],
+  [0,0,0,0,0,1,1,1,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+];
+
+// small tears/embarrassed overlay — uses code '2' for tear color
+const tear_single = [
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,2,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+  [0,0,0,0,0,0,0,0,0,0,0,0],
+];
+
+// helper to composite base and overlays (we'll draw base then overlays)
+function drawComposite(overlays=[]){
+  clearScreen();
+  circleMask();
+  drawFromArray(face_base);
+  overlays.forEach(ov => {
+    if(!ov) return;
+    // ov uses 1 as white overlay; 2 as tear; 3 as grey
+    // build an array sized same as face_base
+    for(let r=0;r<ov.length;r++){
+      for(let c=0;c<ov[r].length;c++){
+        const v = ov[r][c];
+        if(!v) continue;
+        // draw pixel at (c,r)
+        // we reuse drawGridPixel but compute offset since drawFromArray centers
+        const cell = computeCell();
+        const offsetX = Math.floor((GRID - ov[0].length) / 2);
+        const offsetY = Math.floor((GRID - ov.length) / 2);
+        const color = v===2 ? TEAR : (v===3 ? GREY : FG);
+        drawGridPixel(c + offsetX, r + offsetY, color);
+      }
+    }
+  });
+  ctx.restore();
+}
+
+// animation loop variables
+let animId = null;
+let animTick = 0;
+let runawayX = 0; // for run away animation
+
+function drawState(name){
+  state.current = name;
+  // handle states
+  switch(name){
+    case 'sleep':
+      // closed eyes and slow breathing (blink)
+      drawComposite([eyes_closed]);
+      setMessage('Zzz... (sleeping)');
+      break;
+    case 'idle':
+      drawComposite([eyes_open]);
+      setMessage('Hi — I am awake.');
+      break;
+    case 'listen':
+      // maybe slightly larger eyes (we reuse eyes_open) + small pulse
+      drawComposite([eyes_open]);
+      setMessage('Listening...');
+      break;
+    case 'think':
+      // show neutral face + a thinking dot animation
+      drawComposite([eyes_open]);
+      setMessage('Thinking…');
+      break;
+    case 'speak':
+      drawComposite([eyes_open, mouth_open]);
+      setMessage('Speaking (text output) — short text.');
+      break;
+    case 'yes':
+      drawComposite([eyes_open]);
+      setMessage('😊 Yes! 👍');
+      showThumb(true);
+      break;
+    case 'no':
+      drawComposite([eyes_open]);
+      setMessage('😅 No — not quite 👎');
+      showThumb(false);
+      break;
+    case 'embarrassed':
+      drawComposite([eyes_closed, tear_single]);
+      setMessage('😳 I am embarrassed. Let\'s ask an adult.');
+      break;
+    case 'runaway':
+      // animate off-screen
+      runawayX = 0;
+      runAwayAnim();
+      break;
+    default:
+      drawComposite([eyes_open]);
+      setMessage('');
+  }
+}
+
+// thumbs up / down small overlay next to face — we draw as a small 3x3 block for demo
+function showThumb(up=true){
+  // draw the base then paint thumb pixel block bottom-right
+  drawComposite([eyes_open]);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(canvas.width/2, canvas.height/2, canvas.width/2 - 1, 0, Math.PI*2);
+  ctx.clip();
+
+  const cell = computeCell();
+  // position at bottom-right within grid
+  const px = Math.round((GRID - 5) * cell);
+  const py = Math.round((GRID - 5) * cell);
+
+  ctx.fillStyle = FG;
+  if(up){
+    // draw a small upward arrow-ish pixel block (simple)
+    ctx.fillRect(px, py+cell*2, cell, cell);
+    ctx.fillRect(px+cell, py+cell, cell, cell);
+    ctx.fillRect(px+cell, py, cell, cell);
+    ctx.fillRect(px+cell*2, py+cell*2, cell, cell);
+  } else {
+    // down arrow-ish
+    ctx.fillRect(px, py, cell, cell);
+    ctx.fillRect(px+cell, py, cell, cell);
+    ctx.fillRect(px+cell, py+cell, cell, cell);
+    ctx.fillRect(px+cell*2, py+cell*2, cell, cell);
+  }
+  ctx.restore();
+}
+
+// run away animation
+function runAwayAnim(){
+  cancelAnimationFrame(animId);
+  const start = performance.now();
+  const duration = 900; // ms
+  const startX = 0;
+  function step(ts){
+    const t = (ts - start) / duration;
+    const ease = Math.min(1, t);
+    clearScreen();
+    ctx.save();
+    // translate the clip to simulate run away (move left and up)
+    const dx = Math.round(-ease * canvas.width * 1.1);
+    const dy = Math.round(-ease * canvas.height * 0.5);
+    ctx.translate(dx, dy);
+    circleMask();
+    drawComposite([eyes_open]);
+    ctx.restore();
+    if(ease < 1) requestAnimationFrame(step);
+    else {
+      setTimeout(()=> {
+        // re-center and go to idle
+        drawState('idle');
+      }, 400);
+    }
+  }
+  requestAnimationFrame(step);
+}
+
+// simple think animation (rotating dots)
+let thinkFrame = 0;
+let thinkInterval = null;
+function startThink(){
+  if(thinkInterval) clearInterval(thinkInterval);
+  thinkFrame = 0;
+  thinkInterval = setInterval(()=>{
+    clearScreen();
+    circleMask();
+    drawComposite([eyes_open]);
+    // draw small 3 dots across middle top
+    const cell = computeCell();
+    const baseY = Math.floor(GRID/2) - 5;
+    const baseX = Math.floor(GRID/2) - 2;
+    ctx.fillStyle = FG;
+    for(let i=0;i<3;i++){
+      const scale = (i === thinkFrame%3) ? 1.0 : 0.5;
+      const size = Math.max(1, Math.round(cell * scale));
+      const x = Math.round((baseX + i*2) * cell);
+      const y = Math.round(baseY * cell);
+      ctx.fillRect(x, y, size, size);
+    }
+    thinkFrame++;
+  }, 250);
+}
+function stopThink(){
+  if(thinkInterval) clearInterval(thinkInterval);
+  thinkInterval = null;
+  drawState('idle');
+}
+
+// attach control buttons
+document.getElementById('debugButtons').addEventListener('click', (e)=>{
+  const st = e.target?.dataset?.state;
+  if(!st) return;
+  // stop any ongoing anims
+  if(thinkInterval) clearInterval(thinkInterval);
+  switch(st){
+    case 'think':
+      startThink();
+      break;
+    case 'runaway':
+      drawState('runaway');
+      break;
+    default:
+      drawState(st);
+  }
+});
+
+// reset / save
+document.getElementById('resetBtn').addEventListener('click', ()=>{
+  if(confirm('Reset save data? This clears local testing state.')) {
+    resetState();
+  }
+});
+document.getElementById('saveBtn').addEventListener('click', ()=>{
+  saveState();
+});
+
+// small initialization
+function init(){
+  loadState();
+  drawState(state.current || 'idle');
+}
+init();
+
+/* Accessibility: keyboard shortcuts for testing */
+window.addEventListener('keydown', (e)=>{
+  if(e.key === '1') drawState('sleep');
+  if(e.key === '2') drawState('listen');
+  if(e.key === '3') { drawState('think'); startThink(); }
+  if(e.key === '4') drawState('speak');
+  if(e.key === '5') drawState('yes');
+  if(e.key === '6') drawState('no');
+  if(e.key === '7') drawState('runaway');
+  if(e.key === '8') drawState('embarrassed');
+});
+
+/* Ensure crisp rendering on high-DPI screens */
+function adjustCanvasForDPR(){
+  const dpr = window.devicePixelRatio || 1;
+  const size = 240;
+  canvas.width = size * dpr;
+  canvas.height = size * dpr;
+  canvas.style.width = size + 'px';
+  canvas.style.height = size + 'px';
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  // scale our internal drawing so GRID fits the displayed 240px canvas
+  // we keep GRID constant and draw using computed cell size
+  drawState(state.current || 'idle');
+}
+window.addEventListener('resize', adjustCanvasForDPR);
+adjustCanvasForDPR();
+
+</script>
+</body>
+</html>
